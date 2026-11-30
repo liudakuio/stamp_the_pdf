@@ -1,0 +1,278 @@
+(function () {
+  var ctx = window.PDFSEAL_CTX || '/';
+  if (ctx.charAt(ctx.length - 1) !== '/') { ctx += '/'; }
+
+  var $ = function (id) { return document.getElementById(id); };
+  var pageImg = $('pageImg');
+  var sealImg = $('sealImg');
+  var stage = $('stage');
+  var markerLayer = $('markerLayer');
+
+  var pdfInfo = null;
+  var sealFile = null;
+  var placements = [];
+  var currentPage = 1;
+  var sealRatio = 1;
+  var baseWidth = 0;
+  var positioned = false;
+  var dragging = false;
+  var startX = 0, startY = 0, originLeft = 0, originTop = 0;
+
+  function ok(res) {
+    return res && (res.code === 0 || res.code === 200);
+  }
+
+  function msg(text) {
+    $('msg').textContent = text || '';
+  }
+
+  function refreshButtons() {
+    var ready = !!(pdfInfo && sealFile && !sealImg.hidden);
+    $('addStampBtn').disabled = !ready;
+    $('exportBtn').disabled = !(ready && placements.length > 0);
+    $('clearStampsBtn').disabled = placements.length === 0;
+    $('stampCount').textContent = placements.length;
+    $('prevPage').disabled = !pdfInfo || currentPage <= 1;
+    $('nextPage').disabled = !pdfInfo || currentPage >= pdfInfo.pages;
+  }
+
+  function currentPlacement() {
+    if (!pdfInfo || sealImg.hidden || !pageImg.clientWidth || !pageImg.clientHeight) { return null; }
+    var pageW = pdfInfo.widths[currentPage - 1];
+    var pageH = pdfInfo.heights[currentPage - 1];
+    var sx = pageW / pageImg.clientWidth;
+    var sy = pageH / pageImg.clientHeight;
+    return {
+      page: currentPage,
+      x: (sealImg.offsetLeft + sealImg.offsetWidth / 2) * sx,
+      y: pageH - (sealImg.offsetTop + sealImg.offsetHeight / 2) * sy,
+      width: sealImg.offsetWidth * sx,
+      height: sealImg.offsetHeight * sy,
+      rotation: parseFloat($('rotateRange').value),
+      opacity: parseInt($('opacityRange').value, 10) / 100
+    };
+  }
+
+  function renderStampList() {
+    var list = $('stampList');
+    list.innerHTML = '';
+    if (!placements.length) {
+      var empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = '尚未添加盖章，摆放印章后点击「添加盖章」';
+      list.appendChild(empty);
+      return;
+    }
+    placements.forEach(function (placement, index) {
+      var item = document.createElement('div');
+      item.className = 'stamp-item';
+      var info = document.createElement('span');
+      info.className = 'stamp-info';
+      info.textContent = '#' + (index + 1) + ' 第' + placement.page + '页 · '
+        + Math.round(placement.width) + '×' + Math.round(placement.height) + ' pt';
+      var remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'stamp-del';
+      remove.textContent = '删除';
+      remove.addEventListener('click', function () {
+        placements.splice(index, 1);
+        afterListChange('已删除第 ' + (index + 1) + ' 处盖章');
+      });
+      item.appendChild(info);
+      item.appendChild(remove);
+      list.appendChild(item);
+    });
+  }
+
+  function renderMarkers() {
+    markerLayer.innerHTML = '';
+    if (!pdfInfo) { return; }
+    var pageW = pdfInfo.widths[currentPage - 1];
+    var pageH = pdfInfo.heights[currentPage - 1];
+    placements.forEach(function (placement, index) {
+      if (placement.page !== currentPage) { return; }
+      var marker = document.createElement('div');
+      marker.className = 'stamp-marker';
+      marker.style.left = Math.max(0, (placement.x - placement.width / 2) / pageW * 100) + '%';
+      marker.style.top = Math.max(0, (pageH - placement.y - placement.height / 2) / pageH * 100) + '%';
+      marker.style.width = Math.min(100, placement.width / pageW * 100) + '%';
+      marker.style.height = Math.min(100, placement.height / pageH * 100) + '%';
+      marker.textContent = String(index + 1);
+      markerLayer.appendChild(marker);
+    });
+  }
+
+  function afterListChange(text) {
+    renderStampList();
+    renderMarkers();
+    refreshButtons();
+    msg(text || '');
+  }
+
+  function setSealSize() {
+    var pct = parseInt($('sizeRange').value, 10);
+    var w = Math.max(24, baseWidth * pct / 100);
+    sealImg.style.width = Math.round(w) + 'px';
+    sealImg.style.height = Math.round(w / sealRatio) + 'px';
+    $('sizeVal').textContent = pct + '%';
+  }
+
+  function applyTransform() {
+    sealImg.style.transform = 'rotate(' + $('rotateRange').value + 'deg)';
+    sealImg.style.opacity = parseInt($('opacityRange').value, 10) / 100;
+    $('rotateVal').textContent = $('rotateRange').value + '°';
+    $('opacityVal').textContent = $('opacityRange').value + '%';
+  }
+
+  function placeDefault() {
+    if (sealImg.hidden || !pageImg.clientWidth) { return; }
+    baseWidth = pageImg.clientWidth * 0.22;
+    setSealSize();
+    var left = pageImg.clientWidth - sealImg.offsetWidth - 18;
+    var top = pageImg.clientHeight - sealImg.offsetHeight - 26;
+    sealImg.style.left = Math.max(0, left) + 'px';
+    sealImg.style.top = Math.max(0, top) + 'px';
+    positioned = true;
+  }
+
+  function loadPage() {
+    if (!pdfInfo) { return; }
+    pageImg.onload = function () {
+      if (!positioned) { placeDefault(); }
+      renderMarkers();
+    };
+    pageImg.src = ctx + 'pdfseal/preview?token=' + encodeURIComponent(pdfInfo.token)
+      + '&page=' + currentPage + '&dpi=130';
+    $('pageLabel').textContent = currentPage + ' / ' + pdfInfo.pages;
+    renderMarkers();
+    refreshButtons();
+  }
+
+  $('pdfFile').addEventListener('change', function (e) {
+    var file = e.target.files[0];
+    if (!file) { return; }
+    msg('正在读取 PDF…');
+    var fd = new FormData();
+    fd.append('file', file);
+    fetch(ctx + 'pdfseal/uploadPdf', { method: 'POST', body: fd })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (!ok(res)) { msg(res.msg || 'PDF 上传失败'); return; }
+        pdfInfo = res.data;
+        currentPage = 1;
+        positioned = false;
+        placements = [];
+        afterListChange('');
+        $('pdfName').textContent = file.name + '（' + pdfInfo.pages + ' 页）';
+        loadPage();
+        msg('');
+      })
+      .catch(function () { msg('PDF 上传失败，请检查网络或文件格式'); });
+  });
+
+  $('sealFile').addEventListener('change', function (e) {
+    var file = e.target.files[0];
+    if (!file) { return; }
+    msg('正在读取印章…');
+    var fd = new FormData();
+    fd.append('file', file);
+    fetch(ctx + 'pdfseal/uploadSeal', { method: 'POST', body: fd })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (!ok(res)) { msg(res.msg || '印章读取失败'); return; }
+        sealFile = file;
+        placements = [];
+        sealImg.onload = function () {
+          sealRatio = sealImg.naturalWidth / sealImg.naturalHeight;
+          placeDefault();
+          applyTransform();
+        };
+        sealImg.src = res.data;
+        sealImg.hidden = false;
+        $('sealName').textContent = file.name;
+        afterListChange('');
+      })
+      .catch(function () { msg('印章读取失败，请检查文件格式'); });
+  });
+
+  $('prevPage').addEventListener('click', function () {
+    if (currentPage > 1) { currentPage--; loadPage(); }
+  });
+  $('nextPage').addEventListener('click', function () {
+    if (pdfInfo && currentPage < pdfInfo.pages) { currentPage++; loadPage(); }
+  });
+
+  $('sizeRange').addEventListener('input', function () {
+    if (!sealImg.hidden) { setSealSize(); }
+  });
+  $('opacityRange').addEventListener('input', applyTransform);
+  $('rotateRange').addEventListener('input', applyTransform);
+  $('resetBtn').addEventListener('click', placeDefault);
+
+  $('addStampBtn').addEventListener('click', function () {
+    var placement = currentPlacement();
+    if (!placement) { msg('请先上传 PDF 和印章'); return; }
+    placements.push(placement);
+    afterListChange('已添加第 ' + placement.page + ' 页盖章，共 ' + placements.length + ' 处');
+  });
+  $('clearStampsBtn').addEventListener('click', function () {
+    placements = [];
+    afterListChange('已清空盖章列表');
+  });
+
+  sealImg.addEventListener('mousedown', function (e) {
+    if (sealImg.hidden) { return; }
+    dragging = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    originLeft = sealImg.offsetLeft;
+    originTop = sealImg.offsetTop;
+    e.preventDefault();
+  });
+  document.addEventListener('mousemove', function (e) {
+    if (!dragging) { return; }
+    var x = originLeft + e.clientX - startX;
+    var y = originTop + e.clientY - startY;
+    x = Math.max(0, Math.min(x, stage.clientWidth - sealImg.offsetWidth));
+    y = Math.max(0, Math.min(y, stage.clientHeight - sealImg.offsetHeight));
+    sealImg.style.left = Math.round(x) + 'px';
+    sealImg.style.top = Math.round(y) + 'px';
+  });
+  document.addEventListener('mouseup', function () { dragging = false; });
+
+  $('exportBtn').addEventListener('click', function () {
+    if (!pdfInfo || !sealFile || sealImg.hidden || !placements.length) {
+      msg('请先添加盖章位置');
+      return;
+    }
+    msg('正在生成盖章 PDF…');
+    $('exportBtn').disabled = true;
+
+    var fd = new FormData();
+    fd.append('token', pdfInfo.token);
+    fd.append('sealFile', sealFile);
+    fd.append('positions', JSON.stringify(placements));
+
+    fetch(ctx + 'pdfseal/stampBatch', { method: 'POST', body: fd })
+      .then(function (r) {
+        if (!r.ok) { throw new Error('export failed'); }
+        return r.blob();
+      })
+      .then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = '盖章文件.pdf';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        msg('');
+      })
+      .catch(function () { msg('导出失败，请稍后重试'); })
+      .then(function () { refreshButtons(); });
+  });
+
+  renderStampList();
+  refreshButtons();
+})();
