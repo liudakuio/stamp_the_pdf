@@ -1,0 +1,123 @@
+# PDF 盖章工作台
+
+一个无需数据库、无需完整若依框架的 Spring Boot 小项目：上传 PDF 与印章，在浏览器里拖拽定位，导出盖章后的 PDF。界面采用仿若依后台风格（顶部导航 + 左侧菜单 + 内容区），业务代码复用自需求材料中提供的 `com.ruoyi.pdfseal` 模块。
+
+## 功能
+
+- 上传待盖章 PDF（≤ 20MB），读取页数与每页尺寸。
+- PDF 单页 PNG 预览（130 DPI），支持上一页/下一页。
+- 上传 PNG / JPG / PDF 印章，自动转透明底并生成预览。
+- 拖拽印章定位，调整大小、透明度、旋转角度，一键重置。
+- 「添加盖章」把当前页位置加入列表，支持跨页与同页多处，可逐条删除或一键清空。
+- 预览当前页显示已添加盖章的编号标记；导出时一次盖完所有位置，生成 `盖章文件.pdf`。
+- 空文件、超 20MB、格式不符、页码越界、token 过期均有明确提示。
+
+## 技术栈
+
+| 层 | 选型 |
+| --- | --- |
+| 运行时 | JDK 8（本机 `D:\app\jdk8`） |
+| 框架 | Spring Boot 2.7.18 + Spring MVC + Thymeleaf |
+| PDF | Apache PDFBox 2.0.30（仅核心依赖） |
+| 前端 | 原生 HTML / CSS / JavaScript，无前端框架 |
+| 构建 | Maven 3.9.16 |
+| 存储 | 本地临时目录 + 内存索引，无数据库、无 Redis |
+
+## 目录结构
+
+```text
+.
+├── pom.xml                         # Maven 单模块配置
+├── src/main/java/com/ruoyi/
+│   ├── PdfsealApplication.java     # 启动入口
+│   ├── web/HomeController.java     # 仿若依首页
+│   ├── common/core/domain/AjaxResult.java
+│   └── pdfseal/                    # 上传、预览、盖章、暂存、图片处理
+│       ├── controller/             # PdfSealController（HTTP 入口）
+│       ├── service/                # PdfSealService 接口 + impl/ 实现
+│       ├── domain/                 # PdfInfo / SealPosition
+│       ├── support/                # PdfTokenStore（临时文件暂存）
+│       └── util/                   # SealImageProcessor（图片处理）
+├── src/main/resources/
+│   ├── application.properties
+│   ├── templates/index.html        # 后台框架页
+│   ├── templates/pdfseal/seal.html # 盖章操作页
+│   ├── static/css/                 # app.css / seal.css
+│   ├── static/js/app.js
+│   └── static/pdfseal/seal.js
+├── src/test/java/...               # 服务层与响应对象测试、样例素材生成器
+├── sql/pdfseal_menu.sql            # 若依菜单 SQL，仅作参考，本项目不执行
+└── examples/                       # 材料中的效果示例图
+```
+
+## 构建
+
+在 PowerShell 中执行（JDK8 环境下必须显式切换 wagon 传输，且 `-D` 参数要整体加引号）：
+
+```powershell
+$env:JAVA_HOME='D:\app\jdk8'
+& 'D:\app\Maven\apache-maven-3.9.16\bin\mvn.cmd' "-Dmaven.resolver.transport=wagon" -B clean package
+```
+
+首次构建会从阿里云镜像下载 PDFBox 等依赖；后续构建可直接复用本地仓库。
+
+## 启动与访问
+
+```powershell
+& 'D:\app\jdk8\bin\java.exe' -jar target\pdfseal-light-1.0.0.jar
+```
+
+浏览器打开 <http://localhost:8080>，点击左侧菜单「PDF 盖章」。
+
+如需换端口：`java -Dserver.port=8081 -jar target\pdfseal-light-1.0.0.jar`。
+
+## 使用流程
+
+1. 点击「上传 PDF」选择待盖章文件（支持多页）。
+2. 点击「上传印章」选择 PNG / JPG / PDF 印章。
+3. 在预览图上拖动印章，用右侧滑块调整大小、透明度和角度。
+4. 点击「添加盖章」，当前位置会加入右侧列表，并在预览上显示编号标记。
+5. 用「‹ / ›」翻到其他页，重复第 3、4 步；同一页也可以添加多处。
+6. 列表项可单条「删除」，或点「清空盖章」重来。
+7. 点击「导出盖章 PDF」，一次性生成包含所有盖章的 PDF。
+
+注意：重新上传 PDF 或印章会清空盖章列表，避免旧记录误用。
+
+## HTTP 接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/` | 仿若依首页 |
+| GET | `/pdfseal/seal` | 盖章操作页 |
+| POST | `/pdfseal/uploadPdf` | 上传 PDF，返回 `token` 与每页尺寸 |
+| POST | `/pdfseal/uploadSeal` | 上传印章，返回透明 PNG dataURL |
+| GET | `/pdfseal/preview?token=&page=&dpi=` | 单页 PNG 预览流 |
+| POST | `/pdfseal/stamp` | 单页盖章（保留旧调用兼容） |
+| POST | `/pdfseal/stampBatch` | 批量盖章：`token`、`sealFile`、`positions`（JSON 数组） |
+
+## 验证
+
+构建时已包含 9 个单元测试：
+
+- PDF 页数与尺寸读取、PNG 预览字节、单页盖章 PDF 有效性与图片 XObject。
+- 三页 PDF 批量盖章：第 1 页两处、第 2 页一处、第 3 页零处的分布断言。
+- 页码越界、空位置列表、非法印章格式三条异常路径。
+- `AjaxResult.success(String)` 字符串数据不被误判为消息的回归用例。
+
+`mvn test` 会在 `target/verify/` 生成 `sample.pdf`、`sample-3pages.pdf`、`sample-seal.png`、`stamped.pdf`、`stamped-batch.pdf`，可直接用于页面上传测试。
+
+本次实际验证结果：
+
+- `mvn "-Dmaven.resolver.transport=wagon" -B clean package`：`BUILD SUCCESS`，`Tests run: 9, Failures: 0, Errors: 0`。
+- 应用启动：Tomcat 8080，无错误日志。
+- HTTP 冒烟：上传三页合同返回 `pages=3`；`/pdfseal/stampBatch` 返回 200 `application/pdf` 且以 `%PDF-` 开头；空位置列表返回 500 中文提示。
+- 浏览器验证：上传三页 PDF 与印章 → 第 1 页添加盖章 → 翻到第 2 页再添加 → 删除一条后重新添加 → 导出下载 `盖章文件.pdf`；列表计数、标记、清空和导出禁用态均符合预期。截图见 `target/verify/browser-multi-page.png`。
+
+## 说明与限制
+
+- 本项目**不连接数据库**。`sql/pdfseal_menu.sql` 来自若依单体版材料，仅在实际接入若依时参考。
+- 上传的 PDF 暂存在系统临时目录 `ruoyi-pdfseal`，token 默认 2 小时过期，下次上传时顺带清理过期文件。
+- 未提供登录鉴权，定位为本地演示工具，**请勿直接暴露公网**。
+- 印章按 300 DPI 处理，超大印章图片会占用较多内存。
+- 单次批量盖章最多 100 处，超出时需分批操作；同一页允许添加多处。
+- CSS 中按规范引入了 Tailwind CDN，仅作为样式增强；离线环境下本地 CSS 已完整定义所有样式，不影响使用。
