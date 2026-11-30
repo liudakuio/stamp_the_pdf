@@ -1,0 +1,15 @@
+target/
+*.log
+*.tmp
+
+.ai-memory/
+
+.codebuddy/
+
+
+.idea/
+*.iml
+
+.vscode/
+.DS_Store
+*.pdf.tmp
