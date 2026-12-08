@@ -243,7 +243,12 @@
       var layouts = (window.PDFSEAL_PRESETS && window.PDFSEAL_PRESETS.layouts) || {};
       var typeLabel = docType.options[docType.selectedIndex].text;
       var pageCount = docType.value === 'customs'
-        ? Math.min(3, pdfInfo.pages) : pdfInfo.pages;
+        ? Math.max(0, pdfInfo.pages - 1) : pdfInfo.pages;
+      if (pageCount === 0) {
+        placements = [];
+        afterListChange('报关单最后一页不盖章，当前文件没有需要盖章的页面');
+        return;
+      }
       var next = [];
       for (var i = 0; i < pageCount; i++) {
         var preset;
