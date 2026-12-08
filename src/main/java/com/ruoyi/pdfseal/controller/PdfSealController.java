@@ -3,10 +3,16 @@ package com.ruoyi.pdfseal.controller;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import javax.servlet.http.HttpServletResponse;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -41,6 +47,7 @@ public class PdfSealController {
     private static final String[] PDF_TYPES = {".pdf"};
     private static final String[] SEAL_TYPES = {".png", ".jpg", ".jpeg", ".pdf"};
     private static final int MAX_STAMP_POSITIONS = 100;
+    private static final int MAX_BATCH_FILES = 20;
 
     @Autowired
     private PdfSealService sealService;
@@ -153,6 +160,145 @@ public class PdfSealController {
                 Files.readAllBytes(tokenStore.get(token).getPath()),
                 sealFile.getBytes(), sealFile.getOriginalFilename(), positions);
         writePdfResponse(response, pdf);
+    }
+
+    /**
+     * 批量盖章导出：每个 PDF 按原始文件名写入 ZIP，失败项跳过并记录到清单。
+     */
+    @PostMapping("/stampZip")
+    public void stampZip(@RequestParam("tokens") String tokensJson,
+                         @RequestParam("names") String namesJson,
+                         @RequestParam("positions") String positionsJson,
+                         @RequestParam("sealFile") MultipartFile sealFile,
+                         HttpServletResponse response) throws IOException {
+        List<String> tokens = parseStringList(tokensJson, "tokens");
+        List<String> names = parseStringList(namesJson, "names");
+        List<List<SealPosition>> groups = parsePositionGroups(positionsJson);
+        if (tokens.isEmpty() || tokens.size() != names.size() || tokens.size() != groups.size()) {
+            throw new IOException("批量文件参数不一致");
+        }
+        if (tokens.size() > MAX_BATCH_FILES) {
+            throw new IOException("单次最多支持 " + MAX_BATCH_FILES + " 个 PDF");
+        }
+        checkFile(sealFile, SEAL_TYPES, "PNG / JPG / PDF");
+        byte[] sealBytes = sealFile.getBytes();
+        String sealFilename = sealFile.getOriginalFilename();
+
+        List<String> failures = new ArrayList<String>();
+        List<byte[]> pdfBytesList = new ArrayList<byte[]>();
+        List<List<SealPosition>> positionsList = new ArrayList<List<SealPosition>>();
+        List<String> entryNames = new ArrayList<String>();
+        for (int i = 0; i < tokens.size(); i++) {
+            String name = safeZipEntryName(names.get(i));
+            try {
+                byte[] pdfBytes = Files.readAllBytes(tokenStore.get(tokens.get(i)).getPath());
+                List<SealPosition> positions = groups.get(i);
+                pdfBytesList.add(pdfBytes);
+                positionsList.add(positions);
+                entryNames.add(name);
+            } catch (Exception e) {
+                log.warn("批量盖章预校验失败 {}: {}", name, e.getMessage());
+                failures.add(name + "：" + e.getMessage());
+            }
+        }
+        if (pdfBytesList.isEmpty()) {
+            throw new IOException("批量盖章失败：" + String.join("；", failures));
+        }
+
+        response.setContentType("application/zip");
+        response.setHeader("Content-Disposition", "attachment; filename=\""
+                + URLEncoder.encode("盖章文件.zip", "UTF-8") + "\"");
+        response.setHeader("Cache-Control", "no-store");
+        Set<String> usedNames = new HashSet<String>();
+        try (ZipOutputStream zip = new ZipOutputStream(response.getOutputStream(), StandardCharsets.UTF_8)) {
+            for (int i = 0; i < pdfBytesList.size(); i++) {
+                String name = uniqueZipEntryName(entryNames.get(i), usedNames);
+                try {
+                    byte[] pdf = sealService.stamp(pdfBytesList.get(i), sealBytes, sealFilename, positionsList.get(i));
+                    zip.putNextEntry(new ZipEntry(name));
+                    zip.write(pdf);
+                    zip.closeEntry();
+                } catch (Exception e) {
+                    log.warn("批量盖章失败 {}: {}", name, e.getMessage());
+                    failures.add(name + "：" + e.getMessage());
+                }
+            }
+            if (!failures.isEmpty()) {
+                zip.putNextEntry(new ZipEntry("失败清单.txt"));
+                zip.write(String.join("\r\n", failures).getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+    }
+
+    private String safeZipEntryName(String name) {
+        if (name == null) {
+            return "未命名.pdf";
+        }
+        String clean = name.replace('\\', '/');
+        int slash = clean.lastIndexOf('/');
+        if (slash >= 0) {
+            clean = clean.substring(slash + 1);
+        }
+        clean = clean.trim();
+        if (clean.isEmpty() || ".".equals(clean) || "..".equals(clean)) {
+            return "未命名.pdf";
+        }
+        return clean;
+    }
+
+    private String uniqueZipEntryName(String name, Set<String> used) {
+        String candidate = name;
+        int dot = candidate.lastIndexOf('.');
+        String base = dot > 0 ? candidate.substring(0, dot) : candidate;
+        String ext = dot > 0 ? candidate.substring(dot) : "";
+        int seq = 2;
+        while (used.contains(candidate)) {
+            candidate = base + "(" + seq + ")" + ext;
+            seq++;
+        }
+        used.add(candidate);
+        return candidate;
+    }
+
+    private List<String> parseStringList(String json, String field) throws IOException {
+        if (json == null || json.trim().isEmpty()) {
+            throw new IOException("批量" + field + "不能为空");
+        }
+        try {
+            List<String> values = objectMapper.readValue(json, new TypeReference<List<String>>() {
+            });
+            if (values == null) {
+                throw new IOException("批量" + field + "格式不正确");
+            }
+            return values;
+        } catch (Exception e) {
+            throw new IOException("批量" + field + "格式不正确");
+        }
+    }
+
+    private List<List<SealPosition>> parsePositionGroups(String json) throws IOException {
+        if (json == null || json.trim().isEmpty()) {
+            throw new IOException("批量盖章位置不能为空");
+        }
+        try {
+            List<List<SealPosition>> groups = objectMapper.readValue(json,
+                    new TypeReference<List<List<SealPosition>>>() {
+                    });
+            if (groups == null) {
+                throw new IOException("批量盖章位置格式不正确");
+            }
+            for (List<SealPosition> group : groups) {
+                if (group == null || group.isEmpty() || group.size() > MAX_STAMP_POSITIONS) {
+                    throw new IOException("每个 PDF 的盖章位置需在 1 ~ " + MAX_STAMP_POSITIONS + " 处之间");
+                }
+            }
+            return groups;
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException("批量盖章位置格式不正确");
+        }
     }
 
     private List<SealPosition> parsePositions(String json) throws IOException {

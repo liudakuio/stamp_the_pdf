@@ -14,8 +14,15 @@
     <div class="card">
       <div class="card-title">1. 选择待盖章的 PDF</div>
       <div class="file-line">
+        <label class="mode-toggle"><input type="checkbox" id="batchMode"> 多文件批量盖章（ZIP）</label>
+      </div>
+      <div class="file-line" id="singlePdfPicker">
         <label class="file-btn">上传 PDF<input type="file" id="pdfFile" accept="application/pdf,.pdf" hidden></label>
         <span class="file-name" id="pdfName">未选择文件</span>
+      </div>
+      <div class="file-line" id="multiPdfPicker" hidden>
+        <label class="file-btn">上传多个 PDF<input type="file" id="pdfFilesMulti" accept="application/pdf,.pdf" multiple hidden></label>
+        <span class="file-name" id="pdfNames">未选择文件</span>
       </div>
     </div>
     <div class="card">
@@ -47,7 +54,14 @@
     </div>
   </div>
 
-  <div class="main">
+  <div class="card batch-panel" id="batchPanel" hidden>
+    <div class="card-title">批量文件（统一使用上方单据类型和印章）</div>
+    <div id="batchList" class="pdf-list"></div>
+    <div class="batch-summary" id="batchSummary">未选择文件</div>
+    <button type="button" class="action primary zip-btn" id="exportZipBtn" disabled>批量盖章并下载 ZIP</button>
+  </div>
+
+  <div class="main" id="mainPanel">
     <div class="canvas-panel">
       <div class="stage" id="stage">
         <img id="pageImg" alt="PDF 预览" onerror="this.style.borderColor='#F56C6C'">

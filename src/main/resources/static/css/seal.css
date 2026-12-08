@@ -4,6 +4,7 @@
 :root {
   --seal-primary: #409EFF;
   --seal-danger: #F56C6C;
+  --seal-success: #67C23A;
   --seal-border: #E4E7ED;
   --seal-text: #303133;
   --seal-soft: #606266;
@@ -62,6 +63,51 @@ h2 { font-size: 19px; font-weight: 500; margin: 0 0 18px; }
 }
 .doc-select:focus { outline: none; border-color: var(--seal-primary); }
 .fixed-btn { width: auto; min-width: 180px; padding: 6px 16px; }
+
+.mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--seal-soft);
+  cursor: pointer;
+}
+.mode-toggle input { accent-color: var(--seal-primary); }
+
+.batch-panel { margin-bottom: 16px; }
+.pdf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+  margin-bottom: 10px;
+}
+.pdf-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid #EBEEF5;
+  border-radius: 5px;
+  background: #FAFCFF;
+  font-size: 12px;
+  color: var(--seal-soft);
+}
+.pdf-item .pdf-state { flex: 0 0 auto; font-size: 12px; }
+.pdf-item.state-done { border-color: #C2E7B0; background: #F0F9EC; }
+.pdf-item.state-done .pdf-state { color: var(--seal-success); }
+.pdf-item.state-error { border-color: #FBC4C4; background: #FEF0F0; }
+.pdf-item.state-error .pdf-state { color: var(--seal-danger); }
+.pdf-item.state-loading .pdf-state { color: var(--seal-primary); }
+.batch-summary {
+  font-size: 12px;
+  color: var(--seal-muted);
+  line-height: 1.6;
+  margin-bottom: 10px;
+}
+.zip-btn { width: auto; min-width: 220px; }
 
 .main { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 16px; align-items: start; }
 

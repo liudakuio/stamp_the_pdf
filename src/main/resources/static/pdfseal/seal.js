@@ -9,6 +9,21 @@
   var markerLayer = $('markerLayer');
   var docType = $('docType');
   var fixedStampBtn = $('fixedStampBtn');
+  var batchModeToggle = $('batchMode');
+  var singlePdfPicker = $('singlePdfPicker');
+  var multiPdfPicker = $('multiPdfPicker');
+  var pdfFilesMulti = $('pdfFilesMulti');
+  var pdfNames = $('pdfNames');
+  var batchPanel = $('batchPanel');
+  var batchList = $('batchList');
+  var batchSummary = $('batchSummary');
+  var exportZipBtn = $('exportZipBtn');
+  var mainPanel = $('mainPanel');
+  var MAX_BATCH_FILES = 20;
+
+  var batchMode = false;
+  var batchItems = [];
+  var batchBusy = false;
 
   var pdfInfo = null;
   var pdfFileName = '';
@@ -41,19 +56,41 @@
     $('nextPage').disabled = !pdfInfo || currentPage >= pdfInfo.pages;
   }
 
-  function rotationOf(pageIndex) {
-    var rotations = pdfInfo && pdfInfo.rotations;
-    var value = (rotations && rotations[pageIndex] != null)
-      ? rotations[pageIndex] : inferredRotations[pageIndex];
+  function normalizeRotation(value) {
     if (value == null) { return 0; }
     return ((value % 360) + 360) % 360;
   }
 
-  function visualSize(pageIndex) {
-    var mediaW = pdfInfo.widths[pageIndex];
-    var mediaH = pdfInfo.heights[pageIndex];
-    return (rotationOf(pageIndex) === 90 || rotationOf(pageIndex) === 270)
+  function effectiveRotations(info, fallback) {
+    if (info && info.rotations && info.rotations.length === info.pages) { return info.rotations; }
+    if (info && info._inferredRotations && info._inferredRotations.length === info.pages) {
+      return info._inferredRotations;
+    }
+    return fallback || [];
+  }
+
+  function rotationFor(info, rotations, pageIndex) {
+    if (!info || !rotations) { return 0; }
+    return normalizeRotation(rotations[pageIndex]);
+  }
+
+  function visualSizeFor(info, pageIndex, rotation) {
+    var mediaW = info.widths[pageIndex];
+    var mediaH = info.heights[pageIndex];
+    return (rotation === 90 || rotation === 270)
       ? { w: mediaH, h: mediaW } : { w: mediaW, h: mediaH };
+  }
+
+  function inferRotationFromPreview(naturalWidth, naturalHeight, mediaW, mediaH) {
+    return (naturalWidth > naturalHeight) !== (mediaW > mediaH) ? 90 : 0;
+  }
+
+  function rotationOf(pageIndex) {
+    return rotationFor(pdfInfo, effectiveRotations(pdfInfo, inferredRotations), pageIndex);
+  }
+
+  function visualSize(pageIndex) {
+    return visualSizeFor(pdfInfo, pageIndex, rotationOf(pageIndex));
   }
 
   function clampPercent(value) {
@@ -169,13 +206,13 @@
     msg(text || '');
   }
 
-  function buildFixedPlacement(pageIndex, preset) {
-    var mediaW = pdfInfo.widths[pageIndex];
-    var mediaH = pdfInfo.heights[pageIndex];
-    var rot = rotationOf(pageIndex);
-    var visual = visualSize(pageIndex);
+  function buildFixedPlacementFor(info, pageIndex, preset, ratio, rotations) {
+    var mediaW = info.widths[pageIndex];
+    var mediaH = info.heights[pageIndex];
+    var rot = rotationFor(info, rotations, pageIndex);
+    var visual = visualSizeFor(info, pageIndex, rot);
     var width = preset.size * visual.w;
-    var height = width / (sealRatio || 1);
+    var height = width / (ratio || 1);
     var vx = preset.cx * visual.w;
     var vy = preset.fromBottom * visual.h;
     var x, y;
@@ -205,22 +242,45 @@
     };
   }
 
-  function ensureRotations(done) {
-    if (pdfInfo.rotations && pdfInfo.rotations.length === pdfInfo.pages) { done(); return; }
-    if (inferredRotations.length === pdfInfo.pages) { done(); return; }
-    inferredRotations = [];
-    for (var i = 0; i < pdfInfo.pages; i++) { inferredRotations.push(0); }
-    var pending = pdfInfo.pages;
-    msg('正在识别页面方向…');
-    for (var j = 0; j < pdfInfo.pages; j++) {
+  function buildFixedPlacementsForDoc(info, docTypeValue, layouts, ratio, rotations) {
+    if (!info || !layouts) { return null; }
+    var count = docTypeValue === 'customs' ? Math.max(0, info.pages - 1) : info.pages;
+    var result = [];
+    for (var i = 0; i < count; i++) {
+      var preset;
+      if (docTypeValue === 'customs') {
+        var visual = visualSizeFor(info, i, rotationFor(info, rotations, i));
+        preset = visual.w > visual.h ? layouts.customsLandscape : layouts.customsPortrait;
+      } else {
+        preset = layouts.noticePortrait;
+      }
+      if (!preset) { return null; }
+      result.push(buildFixedPlacementFor(info, i, preset, ratio, rotations));
+    }
+    return result;
+  }
+
+  function buildFixedPlacement(pageIndex, preset) {
+    return buildFixedPlacementFor(pdfInfo, pageIndex, preset, sealRatio,
+      effectiveRotations(pdfInfo, inferredRotations));
+  }
+
+  function ensureRotationsFor(info, token, done, onMessage) {
+    if (!info) { done(); return; }
+    if (info.rotations && info.rotations.length === info.pages) { done(); return; }
+    if (info._inferredRotations && info._inferredRotations.length === info.pages) { done(); return; }
+    var inferred = [];
+    for (var i = 0; i < info.pages; i++) { inferred.push(0); }
+    info._inferredRotations = inferred;
+    if (onMessage) { onMessage('正在识别页面方向…'); }
+    var pending = info.pages;
+    for (var j = 0; j < info.pages; j++) {
       (function (index) {
         var probe = new Image();
         probe.onload = function () {
-          var mediaW = pdfInfo.widths[index];
-          var mediaH = pdfInfo.heights[index];
-          if ((probe.naturalWidth > probe.naturalHeight) !== (mediaW > mediaH)) {
-            inferredRotations[index] = 90;
-          }
+          inferred[index] = inferRotationFromPreview(
+            probe.naturalWidth, probe.naturalHeight,
+            info.widths[index], info.heights[index]);
           pending--;
           if (pending === 0) { done(); }
         };
@@ -228,10 +288,17 @@
           pending--;
           if (pending === 0) { done(); }
         };
-        probe.src = ctx + 'pdfseal/preview?token=' + encodeURIComponent(pdfInfo.token)
+        probe.src = ctx + 'pdfseal/preview?token=' + encodeURIComponent(token)
           + '&page=' + (index + 1) + '&dpi=40';
       })(j);
     }
+  }
+
+  function ensureRotations(done) {
+    ensureRotationsFor(pdfInfo, pdfInfo && pdfInfo.token, function () {
+      inferredRotations = pdfInfo._inferredRotations || [];
+      done();
+    }, msg);
   }
 
   function applyFixedStamp() {
@@ -242,28 +309,194 @@
     ensureRotations(function () {
       var layouts = (window.PDFSEAL_PRESETS && window.PDFSEAL_PRESETS.layouts) || {};
       var typeLabel = docType.options[docType.selectedIndex].text;
-      var pageCount = docType.value === 'customs'
-        ? Math.max(0, pdfInfo.pages - 1) : pdfInfo.pages;
-      if (pageCount === 0) {
-        placements = [];
+      var rotations = effectiveRotations(pdfInfo, inferredRotations);
+      var next = buildFixedPlacementsForDoc(pdfInfo, docType.value, layouts, sealRatio, rotations);
+      if (!next) { msg('固定盖章配置缺失，请刷新页面'); return; }
+      placements = next;
+      if (!next.length && docType.value === 'customs') {
         afterListChange('报关单最后一页不盖章，当前文件没有需要盖章的页面');
         return;
       }
-      var next = [];
-      for (var i = 0; i < pageCount; i++) {
-        var preset;
-        if (docType.value === 'customs') {
-          var visual = visualSize(i);
-          preset = visual.w > visual.h ? layouts.customsLandscape : layouts.customsPortrait;
-        } else {
-          preset = layouts.noticePortrait;
-        }
-        if (!preset) { msg('固定盖章配置缺失，请刷新页面'); return; }
-        next.push(buildFixedPlacement(i, preset));
-      }
-      placements = next;
-      afterListChange('已按「' + typeLabel + '」在 ' + pageCount + ' 页生成固定盖章，可继续手动添加或导出');
+      afterListChange('已按「' + typeLabel + '」在 ' + next.length + ' 页生成固定盖章，可继续手动添加或导出');
     });
+  }
+
+  function renderBatchList() {
+    batchList.innerHTML = '';
+    batchItems.forEach(function (item, index) {
+      var row = document.createElement('div');
+      row.className = 'pdf-item state-' + item.status;
+      var name = document.createElement('span');
+      name.textContent = (index + 1) + '. ' + item.name
+        + (item.info ? '（' + item.info.pages + ' 页）' : '');
+      var state = document.createElement('span');
+      state.className = 'pdf-state';
+      state.textContent = item.status === 'done' ? '已就绪'
+        : item.status === 'error' ? ('失败：' + item.error) : '上传中…';
+      row.appendChild(name);
+      row.appendChild(state);
+      batchList.appendChild(row);
+    });
+    var done = 0;
+    var failed = 0;
+    batchItems.forEach(function (item) {
+      if (item.status === 'done') { done++; }
+      if (item.status === 'error') { failed++; }
+    });
+    batchSummary.textContent = batchItems.length
+      ? ('共 ' + batchItems.length + ' 个 PDF，已就绪 ' + done + ' 个，失败 ' + failed
+        + ' 个（最多 ' + MAX_BATCH_FILES + ' 个，每个不超过 20MB）')
+      : '未选择文件';
+  }
+
+  function refreshBatchButtons() {
+    var ready = batchItems.some(function (item) { return item.status === 'done'; })
+      && !!sealFile && !sealImg.hidden && !!docType.value && !batchBusy;
+    exportZipBtn.disabled = !ready;
+    exportZipBtn.textContent = batchBusy ? '正在盖章并打包…' : '批量盖章并下载 ZIP';
+  }
+
+  function setBatchMode(enabled) {
+    batchMode = !!enabled;
+    singlePdfPicker.hidden = batchMode;
+    multiPdfPicker.hidden = !batchMode;
+    mainPanel.hidden = batchMode;
+    batchPanel.hidden = !batchMode;
+    fixedStampBtn.hidden = batchMode;
+    if (batchMode) {
+      pdfInfo = null;
+      placements = [];
+      renderStampList();
+      refreshButtons();
+    }
+    batchItems = [];
+    pdfNames.textContent = '未选择文件';
+    renderBatchList();
+    refreshBatchButtons();
+    msg(batchMode ? '多文件模式：选择多个 PDF，统一使用单据类型与印章' : '');
+  }
+
+  function uploadBatchFiles(files) {
+    var list = Array.prototype.slice.call(files || []);
+    batchItems = [];
+    if (!list.length) {
+      pdfNames.textContent = '未选择文件';
+      renderBatchList();
+      refreshBatchButtons();
+      return;
+    }
+    if (list.length > MAX_BATCH_FILES) {
+      msg('单次最多支持 ' + MAX_BATCH_FILES + ' 个 PDF，超出部分已忽略');
+      list = list.slice(0, MAX_BATCH_FILES);
+    }
+    batchItems = list.map(function (file) {
+      return {
+        file: file,
+        name: file.name || '未命名.pdf',
+        info: null,
+        token: null,
+        status: 'loading',
+        error: ''
+      };
+    });
+    pdfNames.textContent = '已选择 ' + batchItems.length + ' 个 PDF';
+    renderBatchList();
+    refreshBatchButtons();
+    msg('正在上传 ' + batchItems.length + ' 个 PDF…');
+
+    var chain = Promise.resolve();
+    batchItems.forEach(function (item) {
+      chain = chain.then(function () {
+        var fd = new FormData();
+        fd.append('file', item.file);
+        return fetch(ctx + 'pdfseal/uploadPdf', { method: 'POST', body: fd })
+          .then(function (r) { return r.json(); })
+          .then(function (res) {
+            if (!ok(res)) { throw new Error(res.msg || 'PDF 上传失败'); }
+            item.info = res.data;
+            item.token = res.data.token;
+            return new Promise(function (resolve) {
+              ensureRotationsFor(item.info, item.token, function () {
+                item.status = 'done';
+                resolve();
+              });
+            });
+          })
+          .catch(function (e) {
+            item.status = 'error';
+            item.error = e && e.message ? e.message : '上传失败';
+          })
+          .then(function () {
+            renderBatchList();
+            refreshBatchButtons();
+          });
+      });
+    });
+    chain.then(function () {
+      msg('批量文件已处理完成，请选择类型并上传印章');
+      refreshBatchButtons();
+    });
+  }
+
+  function exportBatchZip() {
+    if (!sealFile || sealImg.hidden || !docType.value) {
+      msg('请先上传印章并选择单据类型');
+      return;
+    }
+    var layouts = (window.PDFSEAL_PRESETS && window.PDFSEAL_PRESETS.layouts) || {};
+    var tokens = [];
+    var names = [];
+    var positionsGroups = [];
+    var count = 0;
+    batchItems.forEach(function (item) {
+      if (item.status !== 'done' || !item.info || !item.token) { return; }
+      var rotations = effectiveRotations(item.info, item.info._inferredRotations || []);
+      var positions = buildFixedPlacementsForDoc(item.info, docType.value, layouts, sealRatio, rotations);
+      if (!positions || !positions.length) {
+        item.status = 'error';
+        item.error = '没有可盖章的页面（报关单最后一页不盖章）';
+        return;
+      }
+      tokens.push(item.token);
+      names.push(item.name);
+      positionsGroups.push(positions);
+      count++;
+    });
+    renderBatchList();
+    if (!count) {
+      msg('没有可盖章的 PDF');
+      refreshBatchButtons();
+      return;
+    }
+    var fd = new FormData();
+    fd.append('tokens', JSON.stringify(tokens));
+    fd.append('names', JSON.stringify(names));
+    fd.append('positions', JSON.stringify(positionsGroups));
+    fd.append('sealFile', sealFile);
+    batchBusy = true;
+    refreshBatchButtons();
+    msg('正在盖章并打包 ' + count + ' 个 PDF…');
+    fetch(ctx + 'pdfseal/stampZip', { method: 'POST', body: fd })
+      .then(function (r) {
+        if (!r.ok) { throw new Error('批量盖章失败'); }
+        return r.blob();
+      })
+      .then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = '盖章文件.zip';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        msg('已生成 ZIP，共 ' + count + ' 个 PDF；如有失败项见 ZIP 内「失败清单.txt」');
+      })
+      .catch(function () { msg('批量盖章失败，请稍后重试'); })
+      .then(function () {
+        batchBusy = false;
+        refreshBatchButtons();
+      });
   }
 
   function setSealSize() {
@@ -305,7 +538,17 @@
     refreshButtons();
   }
 
-  docType.addEventListener('change', refreshButtons);
+  docType.addEventListener('change', function () {
+    refreshButtons();
+    refreshBatchButtons();
+  });
+  batchModeToggle.addEventListener('change', function () {
+    setBatchMode(batchModeToggle.checked);
+  });
+  pdfFilesMulti.addEventListener('change', function (e) {
+    uploadBatchFiles(e.target.files);
+  });
+  exportZipBtn.addEventListener('click', exportBatchZip);
   fixedStampBtn.addEventListener('click', applyFixedStamp);
 
   $('pdfFile').addEventListener('change', function (e) {
@@ -353,6 +596,7 @@
         sealImg.hidden = false;
         $('sealName').textContent = file.name;
         afterListChange('');
+        refreshBatchButtons();
       })
       .catch(function () { msg('印章读取失败，请检查文件格式'); });
   });
@@ -437,5 +681,7 @@
   });
 
   renderStampList();
+  renderBatchList();
   refreshButtons();
+  refreshBatchButtons();
 })();
