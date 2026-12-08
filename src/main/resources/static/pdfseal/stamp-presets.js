@@ -9,8 +9,10 @@
     customsLandscape: {
       name: '货物报关单（横版）',
       cx: 0.46,
-      fromBottom: 0.18,
-      size: 0.20,
+      // 中心下移约 20px（按 130 DPI 预览图换算：20px ≈ 11.1pt ≈ 页面高度的 0.019）
+      fromBottom: 0.100,
+      // 整体缩小 10%（0.20 × 0.9），宽高比仍按上传印章原比例计算
+      size: 0.18,
       rotation: 0,
       opacity: 1
     },
