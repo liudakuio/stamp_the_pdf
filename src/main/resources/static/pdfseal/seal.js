@@ -7,14 +7,18 @@
   var sealImg = $('sealImg');
   var stage = $('stage');
   var markerLayer = $('markerLayer');
+  var docType = $('docType');
+  var fixedStampBtn = $('fixedStampBtn');
 
   var pdfInfo = null;
+  var pdfFileName = '';
   var sealFile = null;
   var placements = [];
   var currentPage = 1;
   var sealRatio = 1;
   var baseWidth = 0;
   var positioned = false;
+  var inferredRotations = [];
   var dragging = false;
   var startX = 0, startY = 0, originLeft = 0, originTop = 0;
 
@@ -29,6 +33,7 @@
   function refreshButtons() {
     var ready = !!(pdfInfo && sealFile && !sealImg.hidden);
     $('addStampBtn').disabled = !ready;
+    fixedStampBtn.disabled = !(ready && docType.value);
     $('exportBtn').disabled = !(ready && placements.length > 0);
     $('clearStampsBtn').disabled = placements.length === 0;
     $('stampCount').textContent = placements.length;
@@ -36,19 +41,55 @@
     $('nextPage').disabled = !pdfInfo || currentPage >= pdfInfo.pages;
   }
 
+  function rotationOf(pageIndex) {
+    var rotations = pdfInfo && pdfInfo.rotations;
+    var value = (rotations && rotations[pageIndex] != null)
+      ? rotations[pageIndex] : inferredRotations[pageIndex];
+    if (value == null) { return 0; }
+    return ((value % 360) + 360) % 360;
+  }
+
+  function visualSize(pageIndex) {
+    var mediaW = pdfInfo.widths[pageIndex];
+    var mediaH = pdfInfo.heights[pageIndex];
+    return (rotationOf(pageIndex) === 90 || rotationOf(pageIndex) === 270)
+      ? { w: mediaH, h: mediaW } : { w: mediaW, h: mediaH };
+  }
+
+  function clampPercent(value) {
+    return Math.max(0, Math.min(100, value));
+  }
+
   function currentPlacement() {
     if (!pdfInfo || sealImg.hidden || !pageImg.clientWidth || !pageImg.clientHeight) { return null; }
-    var pageW = pdfInfo.widths[currentPage - 1];
-    var pageH = pdfInfo.heights[currentPage - 1];
-    var sx = pageW / pageImg.clientWidth;
-    var sy = pageH / pageImg.clientHeight;
+    var pageIndex = currentPage - 1;
+    var mediaW = pdfInfo.widths[pageIndex];
+    var mediaH = pdfInfo.heights[pageIndex];
+    var rot = rotationOf(pageIndex);
+    var visual = visualSize(pageIndex);
+    var sx = visual.w / pageImg.clientWidth;
+    var sy = visual.h / pageImg.clientHeight;
+    var vx = (sealImg.offsetLeft + sealImg.offsetWidth / 2) * sx;
+    var vyTop = (sealImg.offsetTop + sealImg.offsetHeight / 2) * sy;
+    var vw = sealImg.offsetWidth * sx;
+    var vh = sealImg.offsetHeight * sy;
+    var x, y;
+    if (rot === 90) {
+      x = vyTop; y = vx;
+    } else if (rot === 270) {
+      x = mediaW - vyTop; y = mediaH - vx;
+    } else if (rot === 180) {
+      x = mediaW - vx; y = mediaH - vyTop;
+    } else {
+      x = vx; y = visual.h - vyTop;
+    }
     return {
       page: currentPage,
-      x: (sealImg.offsetLeft + sealImg.offsetWidth / 2) * sx,
-      y: pageH - (sealImg.offsetTop + sealImg.offsetHeight / 2) * sy,
-      width: sealImg.offsetWidth * sx,
-      height: sealImg.offsetHeight * sy,
-      rotation: parseFloat($('rotateRange').value),
+      x: x,
+      y: y,
+      width: vw,
+      height: vh,
+      rotation: parseFloat($('rotateRange').value) - rot,
       opacity: parseInt($('opacityRange').value, 10) / 100
     };
   }
@@ -87,16 +128,35 @@
   function renderMarkers() {
     markerLayer.innerHTML = '';
     if (!pdfInfo) { return; }
-    var pageW = pdfInfo.widths[currentPage - 1];
-    var pageH = pdfInfo.heights[currentPage - 1];
+    var pageIndex = currentPage - 1;
+    var mediaW = pdfInfo.widths[pageIndex];
+    var mediaH = pdfInfo.heights[pageIndex];
+    var rot = rotationOf(pageIndex);
+    var visual = visualSize(pageIndex);
     placements.forEach(function (placement, index) {
       if (placement.page !== currentPage) { return; }
+      var left, top;
+      if (rot === 90) {
+        left = placement.y - placement.width / 2;
+        top = placement.x - placement.height / 2;
+      } else if (rot === 270) {
+        left = mediaH - placement.y - placement.width / 2;
+        top = mediaW - placement.x - placement.height / 2;
+      } else if (rot === 180) {
+        left = mediaW - placement.x - placement.width / 2;
+        top = mediaH - placement.y - placement.height / 2;
+      } else {
+        left = placement.x - placement.width / 2;
+        top = visual.h - placement.y - placement.height / 2;
+      }
+      var width = placement.width;
+      var height = placement.height;
       var marker = document.createElement('div');
       marker.className = 'stamp-marker';
-      marker.style.left = Math.max(0, (placement.x - placement.width / 2) / pageW * 100) + '%';
-      marker.style.top = Math.max(0, (pageH - placement.y - placement.height / 2) / pageH * 100) + '%';
-      marker.style.width = Math.min(100, placement.width / pageW * 100) + '%';
-      marker.style.height = Math.min(100, placement.height / pageH * 100) + '%';
+      marker.style.left = clampPercent(left / visual.w * 100) + '%';
+      marker.style.top = clampPercent(top / visual.h * 100) + '%';
+      marker.style.width = clampPercent(width / visual.w * 100) + '%';
+      marker.style.height = clampPercent(height / visual.h * 100) + '%';
       marker.textContent = String(index + 1);
       markerLayer.appendChild(marker);
     });
@@ -107,6 +167,98 @@
     renderMarkers();
     refreshButtons();
     msg(text || '');
+  }
+
+  function buildFixedPlacement(pageIndex, preset) {
+    var mediaW = pdfInfo.widths[pageIndex];
+    var mediaH = pdfInfo.heights[pageIndex];
+    var rot = rotationOf(pageIndex);
+    var visual = visualSize(pageIndex);
+    var width = preset.size * visual.w;
+    var height = width / (sealRatio || 1);
+    var vx = preset.cx * visual.w;
+    var vy = preset.fromBottom * visual.h;
+    var x, y;
+    if (rot === 90) {
+      x = visual.h - vy;
+      y = vx;
+    } else if (rot === 270) {
+      x = vy;
+      y = mediaH - vx;
+    } else if (rot === 180) {
+      x = mediaW - vx;
+      y = vy;
+    } else {
+      x = vx;
+      y = vy;
+    }
+    x = Math.max(width / 2, Math.min(mediaW - width / 2, x));
+    y = Math.max(height / 2, Math.min(mediaH - height / 2, y));
+    return {
+      page: pageIndex + 1,
+      x: x,
+      y: y,
+      width: width,
+      height: height,
+      rotation: preset.rotation - rot,
+      opacity: preset.opacity
+    };
+  }
+
+  function ensureRotations(done) {
+    if (pdfInfo.rotations && pdfInfo.rotations.length === pdfInfo.pages) { done(); return; }
+    if (inferredRotations.length === pdfInfo.pages) { done(); return; }
+    inferredRotations = [];
+    for (var i = 0; i < pdfInfo.pages; i++) { inferredRotations.push(0); }
+    var pending = pdfInfo.pages;
+    msg('正在识别页面方向…');
+    for (var j = 0; j < pdfInfo.pages; j++) {
+      (function (index) {
+        var probe = new Image();
+        probe.onload = function () {
+          var mediaW = pdfInfo.widths[index];
+          var mediaH = pdfInfo.heights[index];
+          if ((probe.naturalWidth > probe.naturalHeight) !== (mediaW > mediaH)) {
+            inferredRotations[index] = 90;
+          }
+          pending--;
+          if (pending === 0) { done(); }
+        };
+        probe.onerror = function () {
+          pending--;
+          if (pending === 0) { done(); }
+        };
+        probe.src = ctx + 'pdfseal/preview?token=' + encodeURIComponent(pdfInfo.token)
+          + '&page=' + (index + 1) + '&dpi=40';
+      })(j);
+    }
+  }
+
+  function applyFixedStamp() {
+    if (!pdfInfo || !sealFile || sealImg.hidden || !docType.value) {
+      msg('请先上传 PDF 和印章，并选择单据类型');
+      return;
+    }
+    ensureRotations(function () {
+      var layouts = (window.PDFSEAL_PRESETS && window.PDFSEAL_PRESETS.layouts) || {};
+      var typeLabel = docType.options[docType.selectedIndex].text;
+      var pageCount = docType.value === 'customs'
+        ? Math.min(3, pdfInfo.pages) : pdfInfo.pages;
+      var next = [];
+      for (var i = 0; i < pageCount; i++) {
+        var preset;
+        if (docType.value === 'customs') {
+          var visual = visualSize(i);
+          preset = visual.w > visual.h ? layouts.customsLandscape : layouts.customsPortrait;
+        } else {
+          preset = layouts.noticePortrait;
+        }
+        if (!preset) { msg('固定盖章配置缺失，请刷新页面'); return; }
+        next.push(buildFixedPlacement(i, preset));
+      }
+      placements = next;
+      afterListChange('已按「' + typeLabel + '」在 ' + pageCount + ' 页生成固定盖章，可继续手动添加或导出');
+    });
   }
 
   function setSealSize() {
@@ -148,6 +300,9 @@
     refreshButtons();
   }
 
+  docType.addEventListener('change', refreshButtons);
+  fixedStampBtn.addEventListener('click', applyFixedStamp);
+
   $('pdfFile').addEventListener('change', function (e) {
     var file = e.target.files[0];
     if (!file) { return; }
@@ -159,8 +314,10 @@
       .then(function (res) {
         if (!ok(res)) { msg(res.msg || 'PDF 上传失败'); return; }
         pdfInfo = res.data;
+        pdfFileName = file.name || '';
         currentPage = 1;
         positioned = false;
+        inferredRotations = [];
         placements = [];
         afterListChange('');
         $('pdfName').textContent = file.name + '（' + pdfInfo.pages + ' 页）';
@@ -262,7 +419,8 @@
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');
         a.href = url;
-        a.download = '盖章文件.pdf';
+        a.download = pdfFileName
+          ? pdfFileName.replace(/\.pdf$/i, '') + '.pdf' : '盖章文件.pdf';
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);

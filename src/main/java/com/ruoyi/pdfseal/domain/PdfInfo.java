@@ -14,6 +14,8 @@ public class PdfInfo
     private float[] widths;
     /** 每页高度，单位同上 */
     private float[] heights;
+    /** 每页旋转角度（0 / 90 / 180 / 270），前端据此判断视觉方向并换算坐标 */
+    private int[] rotations;
 
     public String getToken()
     {
@@ -55,11 +57,22 @@ public class PdfInfo
         this.heights = heights;
     }
 
+    public int[] getRotations()
+    {
+        return rotations;
+    }
+
+    public void setRotations(int[] rotations)
+    {
+        this.rotations = rotations;
+    }
+
     @Override
     public String toString()
     {
         return "PdfInfo{token='" + token + "', pages=" + pages
                 + ", widths=" + Arrays.toString(widths)
-                + ", heights=" + Arrays.toString(heights) + '}';
+                + ", heights=" + Arrays.toString(heights)
+                + ", rotations=" + Arrays.toString(rotations) + '}';
     }
 }

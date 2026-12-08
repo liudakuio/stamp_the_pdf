@@ -37,16 +37,19 @@ public class PdfSealServiceImpl implements PdfSealService
             }
             float[] widths = new float[pages];
             float[] heights = new float[pages];
+            int[] rotations = new int[pages];
             for (int i = 0; i < pages; i++)
             {
                 org.apache.pdfbox.pdmodel.common.PDRectangle box = doc.getPage(i).getMediaBox();
                 widths[i] = box.getWidth();
                 heights[i] = box.getHeight();
+                rotations[i] = doc.getPage(i).getRotation();
             }
             PdfInfo info = new PdfInfo();
             info.setPages(pages);
             info.setWidths(widths);
             info.setHeights(heights);
+            info.setRotations(rotations);
             return info;
         }
     }

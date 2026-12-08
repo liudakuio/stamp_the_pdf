@@ -51,6 +51,8 @@ class PdfSealServiceImplTest
         assertEquals(2, info.getPages());
         assertEquals(2, info.getWidths().length);
         assertEquals(2, info.getHeights().length);
+        assertEquals(2, info.getRotations().length);
+        assertEquals(0, info.getRotations()[0]);
         assertTrue(info.getWidths()[0] > 500f);
         assertTrue(info.getHeights()[0] > 700f);
     }

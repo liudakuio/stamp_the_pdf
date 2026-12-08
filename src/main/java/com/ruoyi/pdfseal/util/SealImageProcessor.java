@@ -42,7 +42,7 @@ public final class SealImageProcessor
                 }
                 PDFRenderer renderer = new PDFRenderer(doc);
                 BufferedImage rendered = renderer.renderImageWithDPI(0, RENDER_DPI);
-                return removeWhiteBackground(toArgb(rendered));
+                return trimTransparent(removeWhiteBackground(toArgb(rendered)));
             }
         }
 
@@ -54,9 +54,43 @@ public final class SealImageProcessor
         BufferedImage argb = toArgb(src);
         if (name.endsWith(".jpg") || name.endsWith(".jpeg") || !hasTransparentPixel(argb))
         {
-            return removeWhiteBackground(argb);
+            return trimTransparent(removeWhiteBackground(argb));
         }
-        return argb;
+        return trimTransparent(argb);
+    }
+
+    /** 裁掉透明留白，避免图片四周空白参与比例计算导致印章被拉伸。 */
+    private static BufferedImage trimTransparent(BufferedImage src)
+    {
+        int w = src.getWidth();
+        int h = src.getHeight();
+        int minX = w;
+        int minY = h;
+        int maxX = -1;
+        int maxY = -1;
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                if (((src.getRGB(x, y) >>> 24) & 0xFF) > 50)
+                {
+                    minX = Math.min(minX, x);
+                    minY = Math.min(minY, y);
+                    maxX = Math.max(maxX, x);
+                    maxY = Math.max(maxY, y);
+                }
+            }
+        }
+        if (maxX < 0)
+        {
+            return src;
+        }
+        int margin = 2;
+        minX = Math.max(0, minX - margin);
+        minY = Math.max(0, minY - margin);
+        maxX = Math.min(w - 1, maxX + margin);
+        maxY = Math.min(h - 1, maxY + margin);
+        return src.getSubimage(minX, minY, maxX - minX + 1, maxY - minY + 1);
     }
 
     /**

@@ -27,6 +27,26 @@
     </div>
   </div>
 
+  <div class="upload-row">
+    <div class="card">
+      <div class="card-title">3. 选择单据类型（固定盖章用）</div>
+      <div class="file-line">
+        <select id="docType" class="doc-select">
+          <option value="">请选择单据类型</option>
+          <option value="customs">货物报关单（自动区分横版 / 竖版）</option>
+          <option value="notice">口岸检查通知（竖版）</option>
+        </select>
+        <span class="file-name">固定盖章适用于 PDF 的每一页</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">4. 一键固定盖章</div>
+      <div class="file-line">
+        <button type="button" class="action primary fixed-btn" id="fixedStampBtn" disabled>按单据类型固定盖章</button>
+      </div>
+    </div>
+  </div>
+
   <div class="main">
     <div class="canvas-panel">
       <div class="stage" id="stage">
@@ -34,7 +54,7 @@
         <div id="markerLayer" class="marker-layer" aria-hidden="true"></div>
         <img id="sealImg" alt="印章" hidden onerror="this.style.outline='2px solid #F56C6C'">
       </div>
-      <div class="tip">拖动印章到签字处，点击「添加盖章」记录位置 · 翻页后可继续添加，最后统一导出</div>
+      <div class="tip">选择单据类型后可一键按固定位置盖章（每页一处） · 也可拖动印章手动添加，最后统一导出</div>
       <div class="msg" id="msg"></div>
     </div>
 
@@ -76,6 +96,7 @@
 <script th:inline="javascript">
   window.PDFSEAL_CTX = /*[[@{/}]]*/ '';
 </script>
+<script th:src="@{/pdfseal/stamp-presets.js}"></script>
 <script th:src="@{/pdfseal/seal.js}"></script>
 </body>
 </html>

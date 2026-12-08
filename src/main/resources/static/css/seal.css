@@ -51,6 +51,18 @@ h2 { font-size: 19px; font-weight: 500; margin: 0 0 18px; }
 .file-btn:hover { background: #ECF5FF; transform: translateY(-1px); }
 .file-name { color: var(--seal-soft); font-size: 13px; }
 
+.doc-select {
+  min-width: 240px;
+  padding: 6px 10px;
+  border: 1px solid #DCDFE6;
+  border-radius: 4px;
+  background: #fff;
+  color: var(--seal-text);
+  font-size: 13px;
+}
+.doc-select:focus { outline: none; border-color: var(--seal-primary); }
+.fixed-btn { width: auto; min-width: 180px; padding: 6px 16px; }
+
 .main { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 16px; align-items: start; }
 
 .canvas-panel {
